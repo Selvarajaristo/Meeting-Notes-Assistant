@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting Notes Assistant</title>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#1d2a26;--mute:#5d6b66;--line:#d5ddd8;--accent:#1f6f5c;--on:#fff;--warn:#b3412f}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121816;--card:#1a2420;--ink:#e6efeb;--mute:#93a39c;--line:#2c3a35;--accent:#4fb89c;--on:#08201a;--warn:#e08a79}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px 40px}
+h1{font:600 26px Georgia,serif;margin:0 0 16px}
+h2{font:600 17px Georgia,serif;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input,textarea,select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px}
+input,textarea,select{width:100%}
+textarea{min-height:90px}
+button{cursor:pointer}
+.primary,.on{background:var(--accent);color:var(--on)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.item{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0;margin-top:8px}
+.item input{width:auto}
+.item span{flex:1}
+.done span{text-decoration:line-through;color:var(--mute)}
+.warn{color:var(--warn)}
+pre{white-space:pre-wrap;word-break:break-word;font-family:inherit}
+footer{font-size:13px;color:var(--mute);text-align:center}
+@media print{body{background:#fff;color:#000}h1,section:not(#sum),.bar,label,#to,#msg{display:none}section{border:0;background:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Meeting Notes Assistant</h1>
+
+<section>
+<h2>Saved meetings</h2>
+<input id="find" placeholder="Search title or notes" aria-label="Search meetings">
+<div id="list"></div>
+<div class="bar"><button id="new" class="primary">New meeting</button></div>
+</section>
+
+<section>
+<h2>Meeting details</h2>
+<label for="title">Title</label><input id="title">
+<label for="date">Date</label><input id="date" type="date">
+<label for="organiser">Organiser</label><input id="organiser">
+</section>
+
+<section>
+<h2>Notes</h2>
+<label for="lang">Voice typing language</label>
+<select id="lang"><option value="en-IN">English (India)</option><option value="ta-IN">Tamil</option></select>
+<div class="bar"><button id="mic">Start voice typing</button></div>
+<label for="agenda">Agenda</label><textarea id="agenda"></textarea>
+<label for="notes">Discussion notes</label><textarea id="notes"></textarea>
+<label for="decisions">Decisions</label><textarea id="decisions"></textarea>
+</section>
+
+<section>
+<h2>Action items</h2>
+<input id="tk" placeholder="What needs to be done" aria-label="Task">
+<div class="bar"><input id="ow" placeholder="Owner" aria-label="Owner"><label for="due">Due date</label><input id="due" type="date"><button id="add" class="primary">Add item</button></div>
+<div id="tasks"></div>
+</section>
+
+<section id="sum">
+<h2>Summary</h2>
+<pre id="out"></pre>
+<input id="to" type="email" placeholder="Send to (email)" aria-label="Send to">
+<div class="bar"><button id="copy" class="primary">Copy</button><button id="dl">Download .txt</button><button id="pdf">Save as PDF</button><button id="gm">Send via Gmail</button></div>
+<div id="msg" role="status"></div>
+</section>
+<footer>Aristo Medona S, Reg No. 125011453711</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const FIELDS=["title","date","organiser","to","agenda","notes","decisions"];
+const KEY="meeting-notes-v2";
+const today=()=>new Date().toLocaleDateString("en-CA");
+const blank=()=>({id:Date.now(),f:{date:today()},tasks:[]});
+let all=[],cur;
+
+try{all=JSON.parse(localStorage.getItem(KEY))||[];
+  if(!all.length){const old=JSON.parse(localStorage.getItem("meeting-notes-v1"));if(old&&old.f)all=[{id:Date.now(),f:old.f,tasks:old.tasks||[]}]}
+}catch(e){}
+if(!all.length)all=[blank()];
+cur=all[0];
+
+const say=m=>{$("msg").textContent=m};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(all))}catch(e){say("Could not save in this browser.")}};
+
+function summary(){
+  const f=cur.f,o=[(f.title||"Untitled meeting")+" ("+(f.date||"")+")"];
+  if(f.organiser)o.push("Organiser: "+f.organiser);
+  [["agenda","Agenda"],["notes","Notes"],["decisions","Decisions"]].forEach(([k,h])=>{if((f[k]||"").trim())o.push("",h,f[k].trim())});
+  if(cur.tasks.length){o.push("","Action items");cur.tasks.forEach(t=>o.push((t.done?"[x] ":"[ ] ")+t.text+(t.owner?" - "+t.owner:"")+(t.due?" (due "+t.due+")":"")))}
+  return o.join("\n");
+}
+
+function row(box,text,cls){
+  const d=document.createElement("div"),s=document.createElement("span");
+  d.className="item "+(cls||"");s.textContent=text;d.append(s);box.append(d);return d;
+}
+function button(parent,text,fn){
+  const b=document.createElement("button");b.textContent=text;b.onclick=fn;parent.append(b);
+}
+
+function drawList(){
+  const q=$("find").value.toLowerCase();$("list").textContent="";
+  all.filter(m=>Object.values(m.f).join(" ").toLowerCase().includes(q)).forEach(m=>{
+    const d=row($("list"),(m.f.title||"Untitled meeting")+", "+(m.f.date||""));
+    button(d,m===cur?"Editing":"Open",()=>open(m));
+    button(d,"Delete",()=>{if(!confirm("Delete this meeting?"))return;all=all.filter(x=>x!==m);if(!all.length)all=[blank()];save();open(m===cur?all[0]:cur)});
+  });
+}
+function drawTasks(){
+  $("tasks").textContent="";
+  cur.tasks.forEach((t,i)=>{
+    const late=!t.done&&t.due&&t.due<today();
+    const d=row($("tasks"),t.text+(t.owner?", "+t.owner:"")+(t.due?", due "+t.due:"")+(late?" (overdue)":""),t.done?"done":late?"warn":"");
+    const c=document.createElement("input");c.type="checkbox";c.checked=t.done;c.setAttribute("aria-label","Done");
+    c.onchange=()=>{t.done=c.checked;changed();drawTasks()};d.prepend(c);
+    button(d,"Remove",()=>{cur.tasks.splice(i,1);changed();drawTasks()});
+  });
+}
+function changed(){save();$("out").textContent=summary()}
+function open(m){
+  if(rec)rec.stop();
+  cur=m;FIELDS.forEach(k=>$(k).value=m.f[k]||"");
+  drawList();drawTasks();$("out").textContent=summary();
+}
+
+FIELDS.forEach(k=>$(k).oninput=()=>{cur.f[k]=$(k).value;changed();drawList()});
+$("find").oninput=drawList;
+$("new").onclick=()=>{const m=blank();all.unshift(m);save();$("find").value="";open(m)};
+$("add").onclick=()=>{
+  const text=$("tk").value.trim();if(!text)return say("Type an action item first.");
+  cur.tasks.push({text,owner:$("ow").value.trim(),due:$("due").value,done:false});
+  $("tk").value=$("ow").value=$("due").value="";changed();drawTasks();
+};
+
+let rec=null;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$("mic").onclick=()=>{
+  if(rec)return rec.stop();
+  if(!SR)return say("Voice typing is not supported here. Try Chrome.");
+  rec=new SR();rec.lang=$("lang").value;rec.continuous=true;
+  rec.onresult=e=>{
+    for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)$("notes").value+=e.results[i][0].transcript.trim()+" ";
+    cur.f.notes=$("notes").value;changed();
+  };
+  rec.onerror=e=>say("Voice typing stopped: "+e.error);
+  rec.onend=()=>{rec=null;$("mic").textContent="Start voice typing";$("mic").className=""};
+  rec.start();$("mic").textContent="Stop voice typing";$("mic").className="on";
+};
+
+$("copy").onclick=()=>{const t=document.createElement("textarea");t.value=summary();document.body.append(t);t.select();document.execCommand("copy");t.remove();say("Summary copied.")};
+$("dl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([summary()],{type:"text/plain"}));a.download="meeting-notes.txt";a.click()};
+$("pdf").onclick=()=>print();
+$("gm").onclick=()=>window.open("https://mail.google.com/mail/?view=cm&fs=1&to="+encodeURIComponent($("to").value)+"&su="+encodeURIComponent(cur.f.title||"Meeting notes")+"&body="+encodeURIComponent(summary()),"_blank","noopener");
+
+open(cur);
+</script>
+</body>
+</html>
